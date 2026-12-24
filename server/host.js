@@ -45,7 +45,7 @@ function sampleCpu() {
 
 // Só as placas de verdade: túneis, bridges do Docker e afins contariam o
 // mesmo tráfego duas vezes.
-const VIRTUAL_NIC_RE = /^(lo|veth|docker|br|virbr|tailscale|wg|tun|tap|cni|flannel|cali|kube|dummy|bond|vmnet|zt|ifb|sit|ip6)|\./;
+const VIRTUAL_NIC_RE = /^(lo|veth|docker|br|virbr|tailscale|wg|tun|tap|cni|flannel|cali|kube|dummy|bond|vmnet|zt|ifb|sit|ip)|\./;
 
 let lastNet = null;
 let netNow = null;
@@ -85,7 +85,7 @@ const LIMITS = {
   other: [75, 90],
 };
 
-const normalize = (name) => name.toLowerCase().replace(/[-\s]+/g, "_").replace(/_?thermal(_zone)?/, "");
+const normalize = (name) => name.toLowerCase().replace(/[-\s]+/g, "_").replace(/_?(thermal_zone|thermal|zone)/, "");
 
 // null = sensor que não interessa (repetido ou sem ligação com nada real).
 function describeSensor(rawName, label) {
@@ -97,7 +97,11 @@ function describeSensor(rawName, label) {
   if (name === "k10temp" || name === "zenpower") return /^t(ctl|die)$/i.test(label) ? { kind: "cpu", label: "CPU" } : null;
   if (name === "x86_pkg_temp") return { kind: "cpu", label: "CPU", core: true };
   if (/^(cpu|cpu_?0|cpu_?0_\d)$/.test(name)) return { kind: "cpu", label: "CPU" };
+  // Cópia da leitura do núcleo que o kernel usa só pra frear a CPU (Allwinner).
+  if (/_idle$/.test(name)) return null;
   if (/^(soc|package)$/.test(name)) return { kind: "cpu", label: "Chip (SoC)" };
+  if (name === "cpub") return { kind: "cpu", label: "Núcleos rápidos" };
+  if (name === "cpul") return { kind: "cpu", label: "Núcleos econômicos" };
   if (/^big_?core/.test(name)) return { kind: "cpu", label: `Núcleos rápidos ${name.replace(/\D/g, "")}`.trim() };
   if (/^little_?core/.test(name)) return { kind: "cpu", label: "Núcleos econômicos" };
   if (/^cpu/.test(name)) return { kind: "cpu", label: `CPU ${name.replace(/^cpu_?/, "")}` };
@@ -105,6 +109,7 @@ function describeSensor(rawName, label) {
   if (/^(gpu|nouveau|radeon|panfrost|i915)/.test(name)) return { kind: "gpu", label: "GPU" };
   if (name === "npu") return { kind: "other", label: "NPU" };
   if (name === "ddr") return { kind: "other", label: "Memória" };
+  if (name === "skin") return { kind: "board", label: "Superfície da placa" };
   if (name === "ve") return { kind: "other", label: "Decodificador de vídeo" };
   if (name === "center") return { kind: "other", label: "Centro do chip" };
   if (name === "nvme") return !label || /^composite$/i.test(label) ? { kind: "nvme", label: "NVMe" } : null;
@@ -410,7 +415,8 @@ async function hostIdentity() {
     kernel: os.release(),
     arch: os.arch(),
     board:
-      (await readText(hostPath("/sys/firmware/devicetree/base/model"))) ||
+      // Algumas placas só têm o código do chip aqui ("sun60iw2"): não diz nada.
+      (await readText(hostPath("/sys/firmware/devicetree/base/model")))?.replace(/^sun\d+iw\d+$/, "") ||
       dmi.filter((v) => v && !/to be filled|default string|system product name/i.test(v)).join(" ") ||
       null,
     cpuModel: models.join(" + ") || null,

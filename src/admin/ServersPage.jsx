@@ -36,7 +36,7 @@ function Machine({ machine, sys, history, disks, onTerminal }) {
         <span className="machine-icon"><Icon size={22} strokeWidth={1.75} /></span>
         <div>
           <h2>{machine.label}</h2>
-          {host && <p className="muted">{[host.board, host.os, `ligado há ${formatUptime(host.uptime)}`].filter(Boolean).join(" · ")}</p>}
+          {host && <p className="muted">{[host.board ?? host.name, host.os, `ligado há ${formatUptime(host.uptime)}`].filter(Boolean).join(" · ")}</p>}
         </div>
         <button className="btn" onClick={() => onTerminal(machine.id)}>
           <SquareTerminal size={14} /> terminal
