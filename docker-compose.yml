@@ -30,6 +30,9 @@ services:
     build: ./server
     container_name: rincon-menu-checker
     restart: unless-stopped
+    # A análise dos discos passa por todos os arquivos e o Linux guarda isso em
+    # cache; o teto impede esse cache de tomar o lugar do dos outros apps.
+    mem_limit: 384m
     environment:
       # Só deixa checar hosts dentro desse sufixo (trava SSRF).
       - ALLOWED_HOST_SUFFIX=.rincon.dev.br
