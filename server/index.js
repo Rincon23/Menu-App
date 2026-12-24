@@ -10,10 +10,14 @@
 //   - erro de rede / DNS / timeout -> "offline"
 //   - host não permitido ou payload inválido -> "unknown" (não checado)
 //
-// Também entrega as métricas das máquinas (RAM, disco e containers) em
-// GET /api/system, o login do dono (/api/login), o layout dos links salvo
-// pelo modo edição (/api/links) e o terminal das máquinas (WebSocket em
-// /api/terminal) — ver as seções mais abaixo.
+// Também cuida do login do dono (/api/login), do layout dos links
+// (/api/links) e, só pra quem está logado, das métricas das máquinas
+// (/api/system, /api/history), do que ocupa os discos (/api/storage) e do
+// terminal (WebSocket em /api/terminal) — ver as seções mais abaixo.
+//
+// Visitante só alcança três coisas: a lista de links visíveis, o status
+// desses links e o login. Qualquer rota nova sobre as máquinas entra em
+// ADMIN_ROUTES, que exige sessão antes de tudo.
 
 // Marcadores das páginas de erro que aparecem quando o serviço de origem caiu
 // mas o proxy/túnel continua no ar (container parado, nginx sem upstream...).
@@ -27,11 +31,15 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { statfs, readFile, writeFile, rename, mkdir } from "node:fs/promises";
+import { readFile, writeFile, rename, mkdir } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { WebSocketServer, WebSocket } from "ws";
 import { decodeBase32, verifyTotp } from "./totp.js";
 import { parseHash, verifyPassword } from "./password.js";
+import { DEFAULT_GROUPS } from "./default-links.js";
+import { DOCKER_SOCKET, TERMINAL_LABEL, dockerGet, dockerRequest, dockerMetrics } from "./docker.js";
+import { hostMetrics, hostHistory, startSampling } from "./host.js";
+import { scheduleScans, startScan, storageState } from "./storage.js";
 
 const PORT = Number(process.env.PORT) || 3001;
 const ALLOWED_HOST_SUFFIX = process.env.ALLOWED_HOST_SUFFIX || ".rincon.dev.br";
@@ -101,21 +109,15 @@ async function probeCached(rawUrl) {
   return status;
 }
 
-// --- Métricas: RAM, disco e containers -------------------------------------
-// Cada máquina (seção do menu) roda este mesmo checador. Dentro do container,
-// os.totalmem/freemem e o statfs de "/" enxergam o HOST (RAM e disco onde o
-// Docker guarda os dados), e o socket do Docker diz quanto cada container em
-// execução usa. A máquina onde o menu roda junta as próprias métricas
-// (MACHINE_ID) com as das outras (REMOTE_AGENTS, via GET /api/agent) e
-// entrega tudo em GET /api/system.
+// --- Métricas das máquinas ---------------------------------------------------
+// Cada máquina (seção do menu) roda este mesmo checador, que mede a si mesma
+// (host.js, docker.js, storage.js). A máquina onde o menu roda junta as
+// próprias métricas (MACHINE_ID) com as das outras (REMOTE_AGENTS, pelas rotas
+// /api/agent...) e entrega tudo junto pra quem está logado.
 
 // id da seção do menu que corresponde a ESTA máquina ("orangepi", "servidor").
 const MACHINE_ID = process.env.MACHINE_ID || "";
-const DOCKER_SOCKET =
-  process.env.DOCKER_SOCKET ||
-  (process.platform === "win32" ? "\\\\.\\pipe\\docker_engine" : "/var/run/docker.sock");
-const DISK_PATH = process.env.DISK_PATH || "/";
-// Segredo compartilhado entre as máquinas pra proteger GET /api/agent.
+// Segredo compartilhado entre as máquinas pra proteger as rotas /api/agent.
 const AGENT_TOKEN = process.env.AGENT_TOKEN || "";
 // "servidor=http://100.x.y.z:3002,outra=http://..." -> [["servidor", "http://..."]]
 const REMOTE_AGENTS = (process.env.REMOTE_AGENTS || "")
@@ -123,168 +125,71 @@ const REMOTE_AGENTS = (process.env.REMOTE_AGENTS || "")
   .filter((s) => s.includes("="))
   .map((s) => [s.slice(0, s.indexOf("=")).trim(), s.slice(s.indexOf("=") + 1).trim()])
   .filter(([id, url]) => id && url);
-const SYSTEM_CACHE_TTL_MS = 10000;
-// "docker system df" é pesado (varre volumes), então o tamanho em disco de
-// cada container é recalculado no máximo a cada 10 min, em segundo plano.
-const DF_CACHE_TTL_MS = 10 * 60 * 1000;
-// Containers descartáveis do terminal (ver seção "Terminal") — não entram na lista.
-const TERMINAL_LABEL = "rincon-menu.terminal";
+const SYSTEM_CACHE_TTL_MS = 8000;
 
-function dockerRequest(method, path, body, timeoutMs = 15000) {
-  return new Promise((resolve, reject) => {
-    const payload = body === undefined ? null : JSON.stringify(body);
-    const req = http.request(
-      {
-        socketPath: DOCKER_SOCKET,
-        method,
-        path,
-        timeout: timeoutMs,
-        headers: payload ? { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(payload) } : {},
-      },
-      (res) => {
-        let data = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk) => (data += chunk));
-        res.on("end", () => {
-          if (res.statusCode < 200 || res.statusCode > 299) {
-            let msg = data.trim();
-            try {
-              msg = JSON.parse(data).message || msg;
-            } catch {}
-            return reject(new Error(`docker ${path} respondeu ${res.statusCode}${msg ? `: ${msg}` : ""}`));
-          }
-          if (!data) return resolve(null);
-          try {
-            resolve(JSON.parse(data));
-          } catch (err) {
-            reject(err);
-          }
-        });
-      }
-    );
-    req.on("timeout", () => req.destroy(new Error(`docker ${path} demorou demais`)));
-    req.on("error", reject);
-    req.end(payload);
-  });
+// Guarda o resultado de fn por ttl ms; pedidos simultâneos dividem a mesma
+// chamada.
+function cached(ttl, fn) {
+  let at = 0;
+  let value;
+  let pending = null;
+  return () => {
+    if (value !== undefined && Date.now() - at < ttl) return value;
+    pending ??= fn()
+      .then((v) => {
+        at = Date.now();
+        return (value = v);
+      })
+      .finally(() => {
+        pending = null;
+      });
+    return pending;
+  };
 }
 
-const dockerGet = (path, timeoutMs) => dockerRequest("GET", path, undefined, timeoutMs);
+const collectLocal = cached(SYSTEM_CACHE_TTL_MS, async () => {
+  const [host, docker] = await Promise.all([hostMetrics(), dockerMetrics()]);
+  return { ...host, ...docker };
+});
 
-// Mesma conta do "docker stats": uso total menos o cache de arquivos inativos.
-function containerRam(stats) {
-  const mem = stats.memory_stats || {};
-  if (!mem.usage) return null;
-  const inactive = mem.stats?.total_inactive_file ?? mem.stats?.inactive_file ?? 0; // cgroup v1 ?? v2
-  return inactive < mem.usage ? mem.usage - inactive : mem.usage;
-}
-
-/** @type {{ at: number, byId: Map<string, number> } | null} */
-let dfCache = null;
-let dfPending = null;
-
-function refreshDf() {
-  dfPending ??= dockerGet("/system/df", 120000)
-    .then((df) => {
-      const volumes = new Map((df.Volumes || []).map((v) => [v.Name, Math.max(0, v.UsageData?.Size ?? 0)]));
-      const byId = new Map();
-      // Disco do container = imagem + camada gravável + volumes nomeados que ele
-      // monta. Pastas do host montadas direto (bind mounts) não entram na conta.
-      for (const c of df.Containers || []) {
-        let bytes = c.SizeRootFs || 0;
-        for (const m of c.Mounts || []) if (m.Type === "volume") bytes += volumes.get(m.Name) || 0;
-        byId.set(c.Id, bytes);
-      }
-      dfCache = { at: Date.now(), byId };
-    })
-    .catch((err) => console.warn("[rincon-menu-checker] docker system df falhou:", err.message))
-    .finally(() => {
-      dfPending = null;
-    });
-  return dfPending;
-}
-
-async function containerDisks() {
-  // Na primeira vez espera um pouco; se demorar, responde sem o disco e ele
-  // aparece na próxima consulta.
-  if (!dfCache) await Promise.race([refreshDf(), sleep(8000)]);
-  else if (Date.now() - dfCache.at > DF_CACHE_TTL_MS) refreshDf();
-  return dfCache?.byId ?? new Map();
-}
-
-async function collectLocal() {
-  const total = os.totalmem();
-  const out = { ram: { used: total - os.freemem(), total }, disk: null, containers: null };
-
-  try {
-    const s = await statfs(DISK_PATH);
-    out.disk = { used: (s.blocks - s.bfree) * s.bsize, total: s.blocks * s.bsize };
-  } catch (err) {
-    console.warn("[rincon-menu-checker] statfs falhou:", err.message);
-  }
-
-  try {
-    const [list, disks] = await Promise.all([dockerGet("/containers/json"), containerDisks()]);
-    out.containers = await Promise.all(
-      list
-        .filter((c) => !c.Labels?.[TERMINAL_LABEL])
-        .map(async (c) => {
-          let ram = null;
-          try {
-            ram = containerRam(await dockerGet(`/containers/${c.Id}/stats?stream=false&one-shot=true`));
-          } catch {
-            ram = null;
-          }
-          return {
-            name: (c.Names?.[0] || c.Id.slice(0, 12)).replace(/^\//, ""),
-            image: c.Image,
-            ram,
-            disk: disks.get(c.Id) ?? null,
-          };
-        })
-    );
-    out.containers.sort((a, b) => (b.ram ?? 0) - (a.ram ?? 0));
-  } catch (err) {
-    console.warn("[rincon-menu-checker] docker indisponível:", err.message);
-  }
-
-  return out;
-}
-
-async function fetchAgent(base) {
-  const res = await fetch(new URL("/api/agent", base), {
+async function fetchAgent(base, route, method = "GET") {
+  const res = await fetch(new URL(route, base), {
+    method,
     headers: { Authorization: `Bearer ${AGENT_TOKEN}` },
     signal: AbortSignal.timeout(15000),
   });
+  if (res.status === 404) throw Object.assign(new Error("agente desatualizado"), { outdated: true });
   if (!res.ok) throw new Error(`agente respondeu ${res.status}`);
   return res.json();
 }
 
-let systemCache = null;
-
-async function collectSystem() {
-  if (systemCache && Date.now() - systemCache.at < SYSTEM_CACHE_TTL_MS) return systemCache.data;
+// Junta a resposta desta máquina com a dos agentes: { orangepi: ..., servidor: ... }.
+async function fromAllMachines(local, route) {
   const machines = {};
   await Promise.all([
-    MACHINE_ID && collectLocal().then((m) => (machines[MACHINE_ID] = m)),
+    MACHINE_ID && Promise.resolve(local()).then((m) => (machines[MACHINE_ID] = m)),
     ...REMOTE_AGENTS.map(([id, base]) =>
-      fetchAgent(base)
+      fetchAgent(base, route)
         .then((m) => (machines[id] = m))
         .catch((err) => {
           console.warn(`[rincon-menu-checker] agente "${id}" fora:`, err.message);
-          machines[id] = { error: "não foi possível falar com o agente" };
+          machines[id] = err.outdated
+            ? { error: "o agente desta máquina está desatualizado", outdated: true }
+            : { error: "não foi possível falar com o agente" };
         })
     ),
   ]);
-  const data = { machines, collectedAt: new Date().toISOString() };
-  systemCache = { at: Date.now(), data };
-  return data;
+  return machines;
 }
+
+const collectSystem = cached(SYSTEM_CACHE_TTL_MS, () => fromAllMachines(collectLocal, "/api/agent"));
 
 // --- Login do dono -----------------------------------------------------------
 // Uma senha só, guardada no .env apenas como hash (ADMIN_PASSWORD_HASH, criado
 // pelo definir-senha.sh — ver password.js); sem ela o login fica desligado.
 // Com ADMIN_TOTP_SECRET também pede o código de 2 fatores (ver totp.js).
-// Logado dá pra reorganizar / ocultar / adicionar links e abrir o terminal.
+// Logado dá pra ver as métricas das máquinas, reorganizar / ocultar /
+// adicionar links e abrir o terminal.
 // A sessão é um cookie assinado com HMAC, sem banco: "<expira-em-ms>.<assinatura>".
 // A chave do HMAC fica no volume de dados (SESSION_KEY_FILE), não no .env:
 // quem conseguir só o .env não forja uma sessão. Trocar a senha ou a chave
@@ -374,8 +279,8 @@ function agentAuthorized(req) {
 
 // --- Layout dos links --------------------------------------------------------
 // Ordem, links ocultos e links adicionados pelo modo edição ficam em
-// DATA_DIR/links.json (volume do Docker). Enquanto nada for salvo, GET devolve
-// null e o front usa a lista padrão do RinconMenu.jsx.
+// DATA_DIR/links.json (volume do Docker). Enquanto nada for salvo, vale a
+// lista padrão do default-links.js.
 const DATA_DIR = process.env.DATA_DIR || "./data";
 const LINKS_FILE = path.join(DATA_DIR, "links.json");
 const SESSION_KEY_FILE = path.join(DATA_DIR, "session.key");
@@ -389,9 +294,17 @@ async function loadLinks() {
   try {
     return JSON.parse(await readFile(LINKS_FILE, "utf8"));
   } catch (err) {
-    if (err.code === "ENOENT") return null;
+    if (err.code === "ENOENT") return DEFAULT_GROUPS;
     throw err;
   }
+}
+
+// O que cada um pode ver: visitante não recebe os links ocultos, nem uma seção
+// que só tenha links ocultos.
+async function linksFor(req) {
+  const groups = await loadLinks();
+  if (isAdmin(req)) return groups;
+  return groups.map((g) => ({ ...g, apps: g.apps.filter((a) => !a.hidden) })).filter((g) => g.apps.length);
 }
 
 async function saveLinks(groups) {
@@ -628,6 +541,30 @@ function readJson(req, maxBytes = 20000) {
   });
 }
 
+// Rotas que falam das máquinas: sem sessão válida nem chegam a rodar.
+const ADMIN_ROUTES = {
+  "GET /api/system": async () => ({ machines: await collectSystem() }),
+  "GET /api/history": async () => ({ machines: await fromAllMachines(hostHistory, "/api/agent/history") }),
+  "GET /api/storage": async () => ({ machines: await fromAllMachines(storageState, "/api/agent/storage") }),
+  // Analisa os discos de uma máquina agora (?machine=servidor).
+  "POST /api/storage/scan": async (url) => {
+    const machine = url.searchParams.get("machine");
+    if (MACHINE_ID && machine === MACHINE_ID) return startScan();
+    const remote = REMOTE_AGENTS.find(([id]) => id === machine);
+    if (!remote) throw Object.assign(new Error("máquina desconhecida"), { status: 404 });
+    return fetchAgent(remote[1], "/api/agent/storage/scan", "POST");
+  },
+};
+
+// Métricas só desta máquina — quem chama é o checador da máquina onde o menu
+// roda. Sem AGENT_TOKEN configurado, ficam desligadas.
+const AGENT_ROUTES = {
+  "GET /api/agent": collectLocal,
+  "GET /api/agent/history": hostHistory,
+  "GET /api/agent/storage": storageState,
+  "POST /api/agent/storage/scan": startScan,
+};
+
 async function handle(req, res) {
   const url = new URL(req.url, `http://${req.headers.host || "localhost"}`);
 
@@ -641,18 +578,23 @@ async function handle(req, res) {
     return;
   }
 
-  switch (`${req.method} ${url.pathname}`) {
+  const route = `${req.method} ${url.pathname}`;
+
+  if (Object.hasOwn(ADMIN_ROUTES, route)) {
+    if (!isAdmin(req) || (req.method !== "GET" && !sameOrigin(req))) {
+      return sendJson(res, 401, { error: "faça login de novo" });
+    }
+    return sendJson(res, 200, await ADMIN_ROUTES[route](url));
+  }
+
+  if (Object.hasOwn(AGENT_ROUTES, route)) {
+    if (!agentAuthorized(req)) return sendJson(res, 401, { error: "token inválido" });
+    return sendJson(res, 200, await AGENT_ROUTES[route]());
+  }
+
+  switch (route) {
     case "GET /api/health":
       return sendJson(res, 200, { ok: true });
-
-    case "GET /api/system":
-      return sendJson(res, 200, await collectSystem());
-
-    // Métricas só desta máquina — quem chama é o checador da máquina onde o
-    // menu roda. Sem AGENT_TOKEN configurado, fica desligado.
-    case "GET /api/agent":
-      if (!agentAuthorized(req)) return sendJson(res, 401, { error: "token inválido" });
-      return sendJson(res, 200, await collectLocal());
 
     case "GET /api/me": {
       const admin = isAdmin(req);
@@ -689,12 +631,8 @@ async function handle(req, res) {
     case "POST /api/logout":
       return sendJson(res, 200, { ok: true }, { "Set-Cookie": sessionCookie(req, "", 0) });
 
-    // Visitante não recebe os links ocultos.
-    case "GET /api/links": {
-      const groups = await loadLinks();
-      if (!groups || isAdmin(req)) return sendJson(res, 200, { groups });
-      return sendJson(res, 200, { groups: groups.map((g) => ({ ...g, apps: g.apps.filter((a) => !a.hidden) })) });
-    }
+    case "GET /api/links":
+      return sendJson(res, 200, { groups: await linksFor(req) });
 
     case "PUT /api/links": {
       if (!isAdmin(req) || !sameOrigin(req)) return sendJson(res, 401, { error: "faça login de novo" });
@@ -709,10 +647,14 @@ async function handle(req, res) {
       if (!Array.isArray(targets)) {
         return sendJson(res, 400, { error: "corpo precisa ser { targets: [{ id, url }] }" });
       }
+      // Visitante só pergunta pelos links que ele vê — senão daria pra usar o
+      // checador pra descobrir quais outros serviços existem.
+      const visible = isAdmin(req) ? null : new Set((await linksFor(req)).flatMap((g) => g.apps.map((a) => a.url)));
       const statuses = {};
       await Promise.all(
         targets.slice(0, MAX_TARGETS).map(async (t) => {
           if (!t || typeof t.id !== "string" || typeof t.url !== "string") return;
+          if (visible && !visible.has(t.url)) return;
           statuses[t.id] = await probeCached(t.url);
         })
       );
@@ -727,7 +669,9 @@ async function handle(req, res) {
 const server = http.createServer((req, res) => {
   handle(req, res).catch((err) => {
     console.warn("[rincon-menu-checker] erro:", err.message);
-    if (!res.headersSent) sendJson(res, 500, { error: err.message });
+    if (res.headersSent) return;
+    // O detalhe do erro (caminhos, Docker...) só interessa a quem está logado.
+    sendJson(res, err.status ?? 500, { error: isAdmin(req) ? err.message : "erro interno" });
   });
 });
 
@@ -762,6 +706,8 @@ async function loadSessionKey() {
 }
 
 if (!loginProblem()) sessionKey = await loadSessionKey();
+await startSampling();
+await scheduleScans();
 
 server.listen(PORT, () => {
   console.log(`[rincon-menu-checker] ouvindo em :${PORT}`);

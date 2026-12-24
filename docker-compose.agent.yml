@@ -1,7 +1,7 @@
 # Agente de métricas — roda no Servidor (ou em qualquer máquina além da que
-# roda o menu). É o mesmo checador, respondendo GET /api/agent com a RAM, o
-# disco e os containers DESTA máquina, e abrindo o terminal dela
-# (/api/agent/terminal). O checador do Orange Pi fala com ele pelo Tailscale
+# roda o menu). É o mesmo checador, respondendo em /api/agent com a
+# temperatura, CPU, RAM, discos e containers DESTA máquina, e abrindo o
+# terminal dela (/api/agent/terminal). O checador do Orange Pi fala com ele pelo Tailscale
 # (SERVIDOR_AGENT_URL no .env do Pi).
 #
 #   docker compose -f docker-compose.agent.yml up -d --build
@@ -20,6 +20,18 @@ services:
       - AGENT_TOKEN=${AGENT_TOKEN:-}
       # Usuário do terminal no host (vazio = root).
       - TERMINAL_USER=${TERMINAL_USER:-}
+      # De quantas em quantas horas analisar o que ocupa os discos (0 = só
+      # pelo botão da página Armazenamento).
+      - STORAGE_SCAN_HOURS=${STORAGE_SCAN_HOURS:-24}
+      - DATA_DIR=/data
     volumes:
       # Métricas e terminal (container descartável com acesso ao host).
       - /var/run/docker.sock:/var/run/docker.sock
+      # A máquina inteira, só leitura: temperatura, rede, todos os discos e o
+      # tamanho dos arquivos (página Armazenamento).
+      - /:/host:ro,rslave
+      # Última análise dos discos.
+      - rincon-menu-agent-data:/data
+
+volumes:
+  rincon-menu-agent-data:

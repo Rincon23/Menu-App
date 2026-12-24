@@ -13,28 +13,52 @@ rincon-menu-app/
 ├── package.json
 ├── vite.config.js
 ├── server/             # checador (Node; única dependência: ws)
-│   ├── index.js        # status, métricas, login, layout dos links e terminal
+│   ├── index.js        # rotas: status, login, links, métricas e terminal
+│   ├── host.js         # temperatura, CPU, RAM, rede, discos e histórico
+│   ├── docker.js       # containers e espaço usado pelo Docker
+│   ├── storage.js      # agenda a análise dos discos e guarda o resultado
+│   ├── scan.js         # a análise: soma os arquivos por tipo e por pasta
+│   ├── default-links.js  # lista inicial de links
 │   ├── password.js     # hash da senha (scrypt) — usado pelo definir-senha.sh
 │   ├── totp.js         # 2FA (código de 6 dígitos); "node totp.js" gera chave
 │   └── Dockerfile
 ├── definir-senha.sh    # define a senha do login (grava só o hash no .env)
 └── src/
     ├── main.jsx         # entry point
-    ├── RinconMenu.jsx   # o componente da página (e a lista padrão de apps)
+    ├── RinconMenu.jsx   # a página: pública sem login, painel com login
+    ├── casa.css         # visual do painel (estilo CasaOS)
+    ├── admin/           # widgets, Servidores e Armazenamento (só carregam logado)
     └── TerminalPanel.jsx  # terminal no navegador (xterm.js, só carrega logado)
 ```
 
+## Sem login × com login
+
+**Sem login** aparecem só os sites: nome, link e se está no ar. Nada sobre as
+máquinas (métricas, containers, discos) sai do servidor: as rotas respondem
+401 pra quem não tem sessão. Site que você não quer mostrar nem o nome
+(Portainer, por exemplo), oculte no modo edição — visitante não recebe ele.
+
+**Com login** a página vira um painel no estilo CasaOS:
+
+- **Início**: os apps como ícones e, do lado, temperatura, CPU, RAM, rede e
+  discos de cada máquina.
+- **Servidores**: todos os sensores de temperatura, gráficos das últimas 24h,
+  uso por núcleo, discos e a tabela de containers.
+- **Armazenamento**: quanto cada disco tem de vídeo, imagem, música,
+  documento, compactado, Docker e sistema, com as pastas mais pesadas e os
+  maiores arquivos.
+
 ## Login, modo edição e terminal
 
-Sem login o menu funciona como sempre. Clicando no ícone de entrar (canto
-superior direito) e digitando a senha e o código de 2 fatores, aparecem:
+Clicando no ícone de entrar (canto superior direito) e digitando a senha e o
+código de 2 fatores, além do painel aparecem:
 
-- **Modo edição** (ícone de lápis): arraste os cards pra mudar a ordem ou a
+- **Modo edição** (ícone de lápis): arraste os ícones pra mudar a ordem ou a
   seção, o olho oculta o link pra quem não está logado, o lápis edita e o
   "+ adicionar link" no fim de cada seção cria um novo. Tudo salva na hora,
   no servidor (vale pra qualquer navegador). O arraste é de mouse — no
   celular não funciona.
-- **Terminal** (botão `terminal` no cabeçalho do Orange Pi e do Servidor): um
+- **Terminal** (botão `terminal` na seção do Orange Pi e do Servidor): um
   shell no host da máquina, como um ssh — `htop`, `nano`, `docker logs -f`
   funcionam. Por baixo, o checador cria pelo socket do Docker um container
   descartável e privilegiado que roda `nsenter -t 1 ... su -l` no host; ao
@@ -85,6 +109,9 @@ superior direito) e digitando a senha e o código de 2 fatores, aparecem:
   seguidas bloqueiam o IP por 15 minutos.
 - O `.env` do Orange Pi também tem o `AGENT_TOKEN`, que abre o terminal do
   Servidor: deixe-o só pro seu usuário (`chmod 600 .env`).
+- O checador enxerga os discos da máquina só pra leitura (`/:/host:ro`), e a
+  análise lê nomes, tamanhos e datas dos arquivos, nunca o conteúdo.
+- Visitante só consegue perguntar o status dos links que ele vê.
 - O checador recusa pedidos de outros sites (confere o `Origin`), inclusive
   de outros `*.rincon.dev.br`.
 - Recomendado: proteger o caminho `menu.rincon.dev.br/api/terminal` com uma
@@ -115,22 +142,32 @@ Por segurança (anti-SSRF) o checador só aceita hosts dentro de
 mudar de domínio. Hosts públicos extras que aparecem no menu (ex.:
 `cloudflare.com`) ficam em `ALLOWED_EXACT_HOSTS` (lista separada por vírgula).
 
-## RAM, disco e containers de cada seção
+## Métricas das máquinas
 
-As seções **Orange Pi** e **Servidor** mostram no cabeçalho a RAM e o disco
-da máquina, e um botão (ícone de caixa + número) que abre a lista dos
-containers rodando com a RAM e o disco de cada um. Atualiza a cada 30s.
+Só pra quem está logado. O checador lê tudo do próprio host, pela raiz montada
+em `/host` e pelo `/var/run/docker.sock` (já estão no `docker-compose.yml`).
+Pro Servidor, roda lá um "agente" (o mesmo checador), e o do Orange Pi busca
+as métricas dele pelo Tailscale, com um token.
 
-- **RAM do container** = mesma conta do `docker stats`.
+- **Temperatura**: sensores que o Linux expõe (`/sys/class/hwmon` e
+  `/sys/class/thermal`). NVMe aparece sozinho; pra **HD e SSD SATA** carregue o
+  módulo `drivetemp` na máquina (uma vez):
+  ```bash
+  sudo modprobe drivetemp && echo drivetemp | sudo tee /etc/modules-load.d/drivetemp.conf
+  ```
+- **Histórico**: um ponto a cada 2 min por 24h, só na memória — reiniciar o
+  container zera os gráficos.
+- **RAM do container** = mesma conta do `docker stats`. **CPU** = % da máquina
+  inteira.
 - **Disco do container** = imagem + camada gravável + volumes nomeados.
-  Pastas do host montadas direto (bind mounts, tipo a mídia do Jellyfin)
-  não entram na conta.
-- **Disco da máquina** = o disco onde o Docker guarda os dados.
-
-Como funciona: o checador lê as métricas do próprio host (precisa do
-`/var/run/docker.sock` montado, já está no `docker-compose.yml`). Pro
-Servidor, roda no Servidor um "agente" (o mesmo checador) e o checador do
-Orange Pi busca as métricas dele pelo Tailscale, protegido por um token.
+  Pastas do host montadas direto (tipo a mídia do Jellyfin) não entram.
+- **Discos**: todos os montados na máquina, menos boot, rede e temporários.
+  Disco que não está montado não aparece.
+- **Armazenamento**: a análise roda uma vez por dia (`STORAGE_SCAN_HOURS` no
+  `.env`) e no botão "analisar agora", com prioridade mínima. O tipo vem da
+  extensão do arquivo; o que está nas pastas do sistema conta como Sistema, e
+  imagens e camadas do Docker como Docker. Arquivo de mídia dentro de um volume
+  (fotos do Nextcloud, por exemplo) conta pelo tipo dele.
 
 ### Configurar (uma vez)
 
@@ -153,14 +190,16 @@ Orange Pi busca as métricas dele pelo Tailscale, protegido por um token.
    ```
    Depois `./update.sh`.
 
-Se o agente não responder, a seção mostra "métricas indisponíveis".
+Quando atualizar o menu no Orange Pi, atualize também o agente no Servidor
+(`git pull` e o mesmo `docker compose -f docker-compose.agent.yml up -d --build`).
+Se ele estiver fora do ar ou numa versão antiga, o painel avisa.
 
 ## Editar os apps
 O jeito normal agora é pelo **modo edição** (ver "Login, modo edição e
 terminal"). O layout salvo fica no volume `rincon-menu-data`
 (`/data/links.json` dentro do checador).
 
-O array `DEFAULT_GROUPS` no topo de `src/RinconMenu.jsx` é só o layout
+O array `DEFAULT_GROUPS` em `server/default-links.js` é só o layout
 inicial: depois do primeiro salvamento pelo modo edição, mudar ele no código
 não muda mais o menu (pra voltar a ele, apague o `links.json` do volume). Cada
 app tem este formato:
@@ -173,7 +212,7 @@ app tem este formato:
   url: "https://...",
   domain: "dominio.com",   // texto mostrado no rodapé do card
   accent: "#3B6FE0",       // cor de destaque do card
-  icon: "Globe",           // nome de um ícone do objeto ICONS
+  icon: "Globe",           // nome de um ícone do objeto ICONS (RinconMenu.jsx)
 }
 ```
 

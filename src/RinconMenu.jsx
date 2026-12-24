@@ -2,14 +2,20 @@ import React, { useState, useEffect, useRef, useMemo, lazy, Suspense } from "rea
 import {
   Search, Star, Moon, Sun, KeyRound, Box, RefreshCw, GitBranch,
   ExternalLink, Cpu, Server, Globe, Pin, Film, Cloud, Wallet, Video,
-  Container, ChevronDown, Briefcase, Home, Database, HardDrive, Monitor,
+  Briefcase, Home, Database, HardDrive, Monitor,
   Music, Image, Camera, Mail, Calendar, Newspaper, BookOpen, Gamepad2,
   Code, Bot, Shield, Link, LogIn, LogOut, Pencil, Eye, EyeOff,
-  GripVertical, Plus, X, Trash2, SquareTerminal,
+  Plus, X, Trash2, SquareTerminal, LayoutGrid,
 } from "lucide-react";
+import { api } from "./api.js";
+import { useMachines } from "./admin/useMachines.js";
+import "./casa.css";
 
-// Só quem está logado e abre o terminal baixa o xterm.js.
+// Só quem está logado baixa o painel (e o xterm.js, quando abre o terminal).
 const TerminalPanel = lazy(() => import("./TerminalPanel.jsx"));
+const HomeWidgets = lazy(() => import("./admin/HomeWidgets.jsx"));
+const ServersPage = lazy(() => import("./admin/ServersPage.jsx"));
+const StoragePage = lazy(() => import("./admin/StoragePage.jsx"));
 
 // Ícones que dá pra usar nos links — o layout salvo guarda só o nome.
 const ICONS = {
@@ -17,150 +23,6 @@ const ICONS = {
   Briefcase, Cpu, Server, Home, Database, HardDrive, Monitor, Music, Image,
   Camera, Mail, Calendar, Newspaper, BookOpen, Gamepad2, Code, Bot, Shield, Link,
 };
-
-// Layout padrão. Depois que você salva algo no modo edição (ordem, ocultar,
-// adicionar), vale o layout salvo no servidor (/api/links) e esta lista só é
-// usada se o checador estiver fora do ar no primeiro acesso.
-const DEFAULT_GROUPS = [
-  {
-    id: "orangepi",
-    label: "Orange Pi",
-    icon: "Cpu",
-    apps: [
-      {
-        id: "portainer",
-        name: "Portainer",
-        desc: "Gestão de containers Docker",
-        url: "https://portainer.rincon.dev.br/#!/auth",
-        domain: "portainer.rincon.dev.br",
-        accent: "#17C3E6",
-        icon: "Box",
-      },
-      {
-        id: "syncthing",
-        name: "Syncthing",
-        desc: "Sincronização de arquivos",
-        url: "https://sync-orangepi.rincon.dev.br/",
-        domain: "sync-orangepi.rincon.dev.br",
-        accent: "#14B8A6",
-        icon: "RefreshCw",
-      },
-      {
-        id: "n8n",
-        name: "n8n",
-        desc: "Automação de workflows",
-        url: "https://n8n.rincon.dev.br/home/workflows",
-        domain: "n8n.rincon.dev.br",
-        accent: "#FF6B4A",
-        icon: "GitBranch",
-      },
-      {
-        id: "vaultwarden",
-        name: "Vaultwarden",
-        desc: "Cofre de senhas",
-        url: "https://senhas.rincon.dev.br/#/login",
-        domain: "senhas.rincon.dev.br",
-        accent: "#3B6FE0",
-        icon: "KeyRound",
-      },
-      {
-        id: "capital",
-        name: "Capital +",
-        desc: "Orçamento mensal por categoria",
-        url: "https://capital.rincon.dev.br/",
-        domain: "capital.rincon.dev.br",
-        accent: "#22C55E",
-        icon: "Wallet",
-      },
-    ],
-  },
-  {
-    id: "servidor",
-    label: "Servidor",
-    icon: "Server",
-    apps: [
-      {
-        id: "portainer-server",
-        name: "Portainer",
-        desc: "Gestão de containers do server",
-        url: "https://portainer-server.rincon.dev.br/#!/auth",
-        domain: "portainer-server.rincon.dev.br",
-        accent: "#17C3E6",
-        icon: "Box",
-      },
-      {
-        id: "n8n-server",
-        name: "n8n",
-        desc: "Automação de workflows",
-        url: "https://n8n-server.rincon.dev.br/signin?redirect=%252F",
-        domain: "n8n-server.rincon.dev.br",
-        accent: "#FF6B4A",
-        icon: "GitBranch",
-      },
-      {
-        id: "jellyfin",
-        name: "Jellyfin",
-        desc: "Servidor de mídia",
-        url: "https://jellyfin.rincon.dev.br/web/#/home",
-        domain: "jellyfin.rincon.dev.br",
-        accent: "#AA5CC3",
-        icon: "Film",
-      },
-      {
-        id: "nextcloud",
-        name: "Nextcloud",
-        desc: "Nuvem de arquivos pessoal",
-        url: "https://cloud.rincon.dev.br/login",
-        domain: "cloud.rincon.dev.br",
-        accent: "#0082C9",
-        icon: "Cloud",
-      },
-      {
-        id: "syncthing-server",
-        name: "Syncthing",
-        desc: "Sincronização de arquivos do server",
-        url: "https://sync-server.rincon.dev.br/",
-        domain: "sync-server.rincon.dev.br",
-        accent: "#14B8A6",
-        icon: "RefreshCw",
-      },
-      {
-        id: "live",
-        name: "Live",
-        desc: "Sala privada: voz, vídeo e tela",
-        url: "https://live.rincon.dev.br/",
-        domain: "live.rincon.dev.br",
-        accent: "#E5484D",
-        icon: "Video",
-      },
-    ],
-  },
-  {
-    id: "rede",
-    label: "Rede · sites úteis",
-    icon: "Globe",
-    apps: [
-      {
-        id: "cloudflare",
-        name: "Cloudflare",
-        desc: "DNS, tunnels e proxy reverso",
-        url: "https://www.cloudflare.com/pt-br/",
-        domain: "cloudflare.com",
-        accent: "#F38020",
-        icon: "Globe",
-      },
-      {
-        id: "portfolio",
-        name: "Portfólio",
-        desc: "Meu portfólio no GitHub Pages",
-        url: "https://rincon23.github.io/",
-        domain: "rincon23.github.io",
-        accent: "#8B5CF6",
-        icon: "Briefcase",
-      },
-    ],
-  },
-];
 
 // Pergunta o status dos serviços pro checador no servidor (/api/status).
 // O back-end dá um curl em cada URL: se voltar a página de erro 1033 do
@@ -178,38 +40,46 @@ async function fetchStatuses(apps, signal) {
   return data.statuses || {};
 }
 
-// Métricas das máquinas (RAM, disco e containers rodando), já agrupadas pelo
-// id da seção ("orangepi", "servidor"). Seção sem máquina (rede) não aparece.
-async function fetchSystems(signal) {
-  const res = await fetch("/api/system", { signal });
-  if (!res.ok) throw new Error(`checador respondeu ${res.status}`);
-  const data = await res.json();
-  return data.machines || {};
-}
-
-// GET/POST/PUT em JSON; erro com a mensagem que o checador mandou.
-async function api(path, { method = "GET", body, signal } = {}) {
-  const res = await fetch(path, {
-    method,
-    signal,
-    headers: body ? { "Content-Type": "application/json" } : {},
-    body: body && JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw Object.assign(new Error(data.error || `checador respondeu ${res.status}`), { status: res.status });
-  return data;
-}
-
 // Último layout recebido fica no navegador, pra página abrir já na ordem
-// certa (sem piscar a lista padrão enquanto /api/links responde).
+// certa, sem esperar o /api/links. Os links ocultos ficam de fora: este
+// navegador pode ser aberto depois por alguém sem login.
 const LAYOUT_KEY = "rincon-menu-layout";
+// Marca que a última visita foi logada, pra já abrir no painel em vez de
+// piscar a página pública. Não dá acesso a nada: quem decide é o /api/me.
+const ADMIN_KEY = "rincon-menu-admin";
 
 function cachedLayout() {
   try {
     const groups = JSON.parse(localStorage.getItem(LAYOUT_KEY));
     if (Array.isArray(groups) && groups.every((g) => Array.isArray(g.apps))) return groups;
   } catch {}
-  return DEFAULT_GROUPS;
+  return [];
+}
+
+function wasAdmin() {
+  try {
+    return localStorage.getItem(ADMIN_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+const VIEWS = [
+  { id: "inicio", label: "Início", icon: LayoutGrid },
+  { id: "servidores", label: "Servidores", icon: Server },
+  { id: "armazenamento", label: "Armazenamento", icon: HardDrive },
+];
+
+// Páginas do painel, pelo endereço: #/, #/servidores e
+// #/armazenamento/<máquina:disco>.
+function parseRoute() {
+  const [, view, arg] = location.hash.split("/");
+  const known = VIEWS.some((v) => v.id === view);
+  let selected = null;
+  try {
+    selected = arg ? decodeURIComponent(arg) : null;
+  } catch {}
+  return { view: known ? view : "inicio", selected };
 }
 
 // Tira o app de onde está e põe no lugar do alvo (ou no fim do grupo, sem
@@ -239,14 +109,6 @@ function newAppId(name) {
     .replace(/^-|-$/g, "")
     .slice(0, 40);
   return `${slug || "link"}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-function formatBytes(bytes) {
-  if (bytes == null) return "—";
-  const gb = bytes / 2 ** 30;
-  if (gb >= 1024) return `${(gb / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} TB`;
-  if (gb >= 1) return `${gb.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} GB`;
-  return `${Math.round(bytes / 2 ** 20)} MB`;
 }
 
 function greeting(hour) {
@@ -281,48 +143,33 @@ function cardAction(fn) {
   };
 }
 
-// No modo edição (edit != null) o card dá pra arrastar e mostra os botões de
-// ocultar e editar no lugar da estrela.
-function AppCard({ app, isFav, onToggleFav, status = "checking", edit }) {
+function FavButton({ app, isFav, onToggleFav }) {
+  return (
+    <button
+      className={`fav-btn ${isFav ? "active" : ""}`}
+      onClick={cardAction(() => onToggleFav(app.id))}
+      aria-label={isFav ? "Remover dos favoritos" : "Adicionar aos favoritos"}
+    >
+      <Star size={15} fill={isFav ? "currentColor" : "none"} strokeWidth={1.75} />
+    </button>
+  );
+}
+
+// Card da página pública.
+function AppCard({ app, isFav, onToggleFav, status = "checking" }) {
   return (
     <a
       href={app.url}
       target="_blank"
       rel="noopener noreferrer"
-      className={`app-card ${edit ? "editable" : ""} ${app.hidden ? "is-hidden" : ""} ${edit?.dragging ? "dragging" : ""}`}
+      className="app-card"
       style={{ "--accent": app.accent, "--accent-glow": app.accent + "33" }}
-      draggable={edit ? true : undefined}
-      onDragStart={edit?.onDragStart}
-      onDragEnter={edit?.onDragEnter}
     >
       <div className="app-card-top">
         <AppIcon app={app} />
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <span className={`status-dot ${status}`} title={STATUS_LABEL[status]} />
-          {edit ? (
-            <>
-              <button
-                className="fav-btn"
-                onClick={cardAction(edit.onToggleHidden)}
-                title={app.hidden ? "Mostrar" : "Ocultar"}
-                aria-label={app.hidden ? `Mostrar ${app.name}` : `Ocultar ${app.name}`}
-              >
-                {app.hidden ? <EyeOff size={15} strokeWidth={1.75} /> : <Eye size={15} strokeWidth={1.75} />}
-              </button>
-              <button className="fav-btn" onClick={cardAction(edit.onEdit)} title="Editar" aria-label={`Editar ${app.name}`}>
-                <Pencil size={14} strokeWidth={1.75} />
-              </button>
-              <GripVertical size={15} className="grip" aria-hidden="true" />
-            </>
-          ) : (
-            <button
-              className={`fav-btn ${isFav ? "active" : ""}`}
-              onClick={cardAction(() => onToggleFav(app.id))}
-              aria-label={isFav ? "Remover dos favoritos" : "Adicionar aos favoritos"}
-            >
-              <Star size={15} fill={isFav ? "currentColor" : "none"} strokeWidth={1.75} />
-            </button>
-          )}
+          <FavButton app={app} isFav={isFav} onToggleFav={onToggleFav} />
         </div>
       </div>
       <div>
@@ -337,55 +184,46 @@ function AppCard({ app, isFav, onToggleFav, status = "checking", edit }) {
   );
 }
 
-function UsageMeter({ label, used, total }) {
-  const pct = total ? Math.min(100, (used / total) * 100) : 0;
-  const level = pct >= 90 ? "high" : pct >= 75 ? "mid" : "low";
+// Card de quem está logado: só o ícone e o nome, como no CasaOS. No modo
+// edição (edit != null) dá pra arrastar e mostra os botões de ocultar e editar
+// no lugar da estrela.
+function AppTile({ app, isFav, onToggleFav, status = "checking", edit }) {
+  const Icon = ICONS[app.icon] ?? Globe;
   return (
-    <span className="meter" title={`${label}: ${Math.round(pct)}% em uso`}>
-      <span className="meter-label">{label}</span>
-      <span className={`meter-bar ${level}`}><span style={{ width: `${pct}%` }} /></span>
-      <span>{formatBytes(used)} / {formatBytes(total)}</span>
-    </span>
-  );
-}
-
-function MachineStats({ sys, open, onToggle }) {
-  if (sys.error) return <span className="meter unavailable">métricas indisponíveis</span>;
-  return (
-    <div className="machine-stats">
-      {sys.ram && <UsageMeter label="RAM" {...sys.ram} />}
-      {sys.disk && <UsageMeter label="DISCO" {...sys.disk} />}
-      {sys.containers && (
-        <button
-          className="containers-btn"
-          onClick={onToggle}
-          aria-expanded={open}
-          title={`${sys.containers.length} containers rodando`}
-          aria-label={`${open ? "Esconder" : "Mostrar"} ${sys.containers.length} containers`}
-        >
-          <Container size={12} />
-          {sys.containers.length}
-          <ChevronDown size={12} className={open ? "flip" : ""} />
-        </button>
-      )}
-    </div>
-  );
-}
-
-function ContainerList({ containers }) {
-  return (
-    <div className="containers">
-      <div className="containers-row containers-head">
-        <span className="c-name">container</span><span>ram</span><span>disco</span>
-      </div>
-      {containers.map((c) => (
-        <div className="containers-row" key={c.name}>
-          <span className="c-name" title={c.image}>{c.name}</span>
-          <span>{formatBytes(c.ram)}</span>
-          <span>{formatBytes(c.disk)}</span>
-        </div>
-      ))}
-    </div>
+    <a
+      href={app.url}
+      target="_blank"
+      rel="noopener noreferrer"
+      className={`app-tile ${edit ? "editable" : ""} ${app.hidden ? "is-hidden" : ""} ${edit?.dragging ? "dragging" : ""}`}
+      style={{ "--accent": app.accent }}
+      title={[app.desc, app.domain].filter(Boolean).join("\n")}
+      draggable={edit ? true : undefined}
+      onDragStart={edit?.onDragStart}
+      onDragEnter={edit?.onDragEnter}
+    >
+      <span className={`status-dot ${status}`} title={STATUS_LABEL[status]} />
+      <span className="app-tile-actions">
+        {edit ? (
+          <>
+            <button
+              className="fav-btn"
+              onClick={cardAction(edit.onToggleHidden)}
+              title={app.hidden ? "Mostrar" : "Ocultar"}
+              aria-label={app.hidden ? `Mostrar ${app.name}` : `Ocultar ${app.name}`}
+            >
+              {app.hidden ? <EyeOff size={15} strokeWidth={1.75} /> : <Eye size={15} strokeWidth={1.75} />}
+            </button>
+            <button className="fav-btn" onClick={cardAction(edit.onEdit)} title="Editar" aria-label={`Editar ${app.name}`}>
+              <Pencil size={14} strokeWidth={1.75} />
+            </button>
+          </>
+        ) : (
+          <FavButton app={app} isFav={isFav} onToggleFav={onToggleFav} />
+        )}
+      </span>
+      <span className="app-tile-icon"><Icon size={30} strokeWidth={1.75} /></span>
+      <span className="app-tile-name ellipsis">{app.name}</span>
+    </a>
   );
 }
 
@@ -573,10 +411,9 @@ export default function RinconMenu() {
   const [favorites, setFavorites] = useState(() => new Set());
   const [loaded, setLoaded] = useState(false);
   const [statuses, setStatuses] = useState({});
-  const [systems, setSystems] = useState({});
-  const [openContainers, setOpenContainers] = useState(() => new Set());
   const [groups, setGroups] = useState(cachedLayout);
-  const [me, setMe] = useState({ admin: false, loginEnabled: false, totp: false, terminals: [] });
+  const [me, setMe] = useState(() => ({ admin: wasAdmin(), loginEnabled: false, totp: false, terminals: [] }));
+  const [route, setRoute] = useState(parseRoute);
   const [editing, setEditing] = useState(false);
   const [dragId, setDragId] = useState(null);
   // { type: "login" } | { type: "app", groupId, app? }
@@ -598,11 +435,21 @@ export default function RinconMenu() {
   // Só refaz a checagem de status quando muda a lista de URLs (não a ordem).
   const statusKey = allApps.map((a) => `${a.id} ${a.url}`).sort().join("\n");
 
+  // Máquinas (métricas, histórico, discos) — só pede alguma coisa logado.
+  const data = useMachines(me.admin, () => loadSession());
+
   useEffect(() => {
     try {
-      localStorage.setItem(LAYOUT_KEY, JSON.stringify(groups));
+      const visible = groups.map((g) => ({ ...g, apps: g.apps.filter((a) => !a.hidden) }));
+      localStorage.setItem(LAYOUT_KEY, JSON.stringify(visible));
     } catch {}
   }, [groups]);
+
+  useEffect(() => {
+    const onHash = () => setRoute(parseRoute());
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -616,8 +463,11 @@ export default function RinconMenu() {
     try {
       const [session, links] = await Promise.all([api("/api/me", { signal }), api("/api/links", { signal })]);
       setMe(session);
-      setGroups(links.groups ?? DEFAULT_GROUPS);
+      setGroups(links.groups);
       if (!session.admin) setEditing(false);
+      try {
+        session.admin ? localStorage.setItem(ADMIN_KEY, "1") : localStorage.removeItem(ADMIN_KEY);
+      } catch {}
     } catch (err) {
       if (err.name !== "AbortError") console.warn("checador indisponível:", err.message);
     }
@@ -680,26 +530,6 @@ export default function RinconMenu() {
   }, [statusKey]);
 
   useEffect(() => {
-    const controller = new AbortController();
-
-    async function loadSystems() {
-      try {
-        setSystems(await fetchSystems(controller.signal));
-      } catch (err) {
-        // Mantém os últimos números conhecidos se o checador tropeçar.
-        if (err.name !== "AbortError") console.warn("métricas indisponíveis:", err.message);
-      }
-    }
-
-    loadSystems();
-    const t = setInterval(loadSystems, 30000);
-    return () => {
-      controller.abort();
-      clearInterval(t);
-    };
-  }, []);
-
-  useEffect(() => {
     function onKey(e) {
       if (e.key === "/" ) {
         const tag = document.activeElement?.tagName;
@@ -724,19 +554,12 @@ export default function RinconMenu() {
     });
   }
 
-  function toggleContainers(groupId) {
-    setOpenContainers((prev) => {
-      const next = new Set(prev);
-      next.has(groupId) ? next.delete(groupId) : next.add(groupId);
-      return next;
-    });
-  }
-
   async function logout() {
     await api("/api/logout", { method: "POST" }).catch(() => {});
     setMe((m) => ({ ...m, admin: false, terminals: [] }));
     setEditing(false);
     setTerminal(null);
+    location.hash = "";
     loadSession();
   }
 
@@ -814,10 +637,121 @@ export default function RinconMenu() {
   const totalVisible = filteredGroups.reduce((n, g) => n + g.apps.length, 0);
   const onlineCount = visibleApps.filter((a) => statuses[a.id] === "online").length;
   const timeStr = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  const Card = me.admin ? AppTile : AppCard;
+  const gridClass = me.admin ? "tiles" : "grid";
+  const sectionTitle = (label) => (me.admin ? label : label.toUpperCase());
+  // As máquinas são as seções com métricas; nome e ícone vêm da seção.
+  const machines = me.terminals.map((id) => {
+    const group = groups.find((g) => g.id === id);
+    return { id, label: group?.label ?? id, icon: ICONS[group?.icon] ?? Server };
+  });
+
+  const themeButton = (
+    <button
+      className="theme-btn"
+      onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+      aria-label={theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro"}
+    >
+      {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
+    </button>
+  );
+
+  // Busca + seções de links: a mesma lista nas duas telas, com outro card.
+  const apps = (
+    <>
+      <div className="search-wrap">
+        <input
+          ref={searchRef}
+          className="search-input"
+          type="text"
+          placeholder="buscar serviço..."
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Buscar aplicativo"
+        />
+        <Search size={15} className="search-icon" />
+        {!query && <span className="search-hint">/</span>}
+      </div>
+
+      {editing && (
+        <p className="edit-hint">
+          modo edição · arraste os ícones pra mudar a ordem (ou de seção) · <Eye size={12} /> oculta pra quem não
+          está logado · <Pencil size={12} /> edita · <Plus size={12} /> adiciona — tudo salva na hora
+        </p>
+      )}
+
+      {query && totalVisible === 0 && !editing && (
+        <div className="empty-state">nenhum serviço encontrado para "{query}"</div>
+      )}
+
+      {pinned.length > 0 && !editing && (
+        <div className="section">
+          <div className="section-head">
+            <Pin size={13} />
+            <span className="section-title">{sectionTitle("Fixados")}</span>
+            <span className="count-badge">{pinned.length}</span>
+            <div className="section-line" />
+          </div>
+          <div className={gridClass}>
+            {pinned.map((app) => (
+              <Card key={app.id} app={app} isFav={favorites.has(app.id)} onToggleFav={toggleFavorite} status={statuses[app.id]} />
+            ))}
+          </div>
+        </div>
+      )}
+
+      {filteredGroups.map((group) => {
+        const GroupIcon = ICONS[group.icon] ?? Globe;
+        return (
+          <div className="section" key={group.id}>
+            <div className="section-head">
+              <GroupIcon size={13} />
+              <span className="section-title">{sectionTitle(group.label)}</span>
+              <span className="count-badge">{group.apps.length}</span>
+              <div className="section-line" />
+              {me.terminals.includes(group.id) && (
+                <button
+                  className="containers-btn"
+                  onClick={() => setTerminal(group.id)}
+                  title="Abrir terminal"
+                  aria-label={`Abrir terminal — ${group.label}`}
+                >
+                  <SquareTerminal size={12} />
+                  terminal
+                </button>
+              )}
+            </div>
+            <div className={gridClass}>
+              {group.apps.map((app) => (
+                <Card
+                  key={app.id}
+                  app={app}
+                  isFav={favorites.has(app.id)}
+                  onToggleFav={toggleFavorite}
+                  status={statuses[app.id]}
+                  edit={editing ? editProps(app, group.id) : null}
+                />
+              ))}
+              {editing && (
+                <button
+                  className="add-card"
+                  onClick={() => setDialog({ type: "app", groupId: group.id })}
+                  onDragEnter={() => dragTo(group.id, null)}
+                >
+                  <Plus size={18} />
+                  adicionar link
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </>
+  );
 
   return (
     <div
-      className={`rincon-root ${theme} ${reduceMotion ? "reduce-motion" : ""}`}
+      className={`rincon-root ${theme} ${me.admin ? "casa" : ""} ${reduceMotion ? "reduce-motion" : ""}`}
       data-theme={theme}
       // Durante o arraste a página toda aceita o "soltar" (senão o Firefox
       // tenta abrir o link arrastado).
@@ -967,27 +901,6 @@ export default function RinconMenu() {
           background: var(--panel-border);
         }
 
-        .machine-stats { display: flex; align-items: center; gap: 14px; }
-        .meter {
-          display: inline-flex;
-          align-items: center;
-          gap: 7px;
-          font-family: 'IBM Plex Mono', monospace;
-          font-size: 11px;
-          color: var(--text-muted);
-          white-space: nowrap;
-        }
-        .meter-label { color: var(--text-faint); }
-        .meter.unavailable { color: #fbbf24; }
-        .meter-bar {
-          width: 44px; height: 4px;
-          border-radius: 2px;
-          background: var(--panel-border);
-          overflow: hidden;
-        }
-        .meter-bar > span { display: block; height: 100%; border-radius: 2px; background: var(--online); }
-        .meter-bar.mid > span { background: #fbbf24; }
-        .meter-bar.high > span { background: #f87171; }
         .containers-btn {
           display: inline-flex;
           align-items: center;
@@ -1004,29 +917,6 @@ export default function RinconMenu() {
         }
         .containers-btn:hover { color: var(--text); border-color: var(--panel-hover-border); }
         .containers-btn:focus-visible { outline: 2px solid var(--online); outline-offset: 2px; }
-        .containers-btn .flip { transform: rotate(180deg); }
-
-        .containers {
-          background: var(--panel);
-          border: 1px solid var(--panel-border);
-          border-radius: 10px;
-          padding: 8px 14px;
-          margin-bottom: 14px;
-          font-family: 'IBM Plex Mono', monospace;
-          font-size: 12px;
-        }
-        .containers-row {
-          display: grid;
-          grid-template-columns: 1fr 80px 80px;
-          gap: 12px;
-          padding: 5px 0;
-          border-bottom: 1px solid var(--panel-border);
-        }
-        .containers-row:last-child { border-bottom: none; }
-        .containers-row > span:not(.c-name) { text-align: right; color: var(--text-muted); }
-        .containers-head { font-size: 10.5px; color: var(--text-faint); }
-        .containers-head > span:not(.c-name) { color: var(--text-faint); }
-        .c-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
         .grid {
           display: grid;
@@ -1149,10 +1039,6 @@ export default function RinconMenu() {
           line-height: 1.7;
         }
         .edit-hint svg { vertical-align: -2px; }
-        .app-card.editable { cursor: grab; }
-        .app-card.is-hidden { opacity: 0.45; border-style: dashed; }
-        .app-card.dragging { opacity: 0.3; }
-        .grip { color: var(--text-faint); }
         .add-card {
           display: flex;
           flex-direction: column;
@@ -1283,18 +1169,26 @@ export default function RinconMenu() {
           .rincon-root { padding: 36px 18px 30px; }
           .greeting { font-size: 25px; }
           .grid { grid-template-columns: 1fr; }
-          .section-head { flex-wrap: wrap; }
-          .machine-stats { width: 100%; flex-wrap: wrap; gap: 8px 14px; }
         }
       `}</style>
 
-      <div className={`rincon-shell ${loaded ? "in" : ""}`}>
-        <div className="topbar">
-          <span className="prompt">menuapp@rincon<span className="caret">:~$</span></span>
-          <div className="topbar-right">
-            <span className="clock">{timeStr}</span>
-            {me.admin ? (
-              <>
+      {me.admin ? (
+        <div className="casa-shell">
+          <header className="casa-top">
+            <nav className="casa-nav" aria-label="Páginas">
+              {VIEWS.map(({ id, label, icon: Icon }) => (
+                <a
+                  key={id}
+                  href={id === "inicio" ? "#/" : `#/${id}`}
+                  className={route.view === id ? "active" : ""}
+                  aria-current={route.view === id ? "page" : undefined}
+                >
+                  <Icon size={16} aria-hidden="true" />{label}
+                </a>
+              ))}
+            </nav>
+            <div className="casa-actions">
+              {route.view === "inicio" && (
                 <button
                   className={`theme-btn ${editing ? "active" : ""}`}
                   onClick={() => setEditing((v) => !v)}
@@ -1302,135 +1196,65 @@ export default function RinconMenu() {
                   aria-label={editing ? "Sair do modo edição" : "Editar links"}
                   title={editing ? "Sair do modo edição" : "Editar links"}
                 >
-                  <Pencil size={14} />
+                  <Pencil size={15} />
                 </button>
-                <button className="theme-btn" onClick={logout} aria-label="Sair" title="Sair">
-                  <LogOut size={15} />
-                </button>
-              </>
-            ) : (
+              )}
+              {themeButton}
+              <button className="theme-btn" onClick={logout} aria-label="Sair" title="Sair">
+                <LogOut size={15} />
+              </button>
+            </div>
+          </header>
+
+          {data.offline && <p className="offline-note warn-text">Sem contato com o checador: os números abaixo podem estar velhos.</p>}
+
+          <Suspense fallback={null}>
+            {route.view === "inicio" && (
+              <div className="casa-home">
+                <aside>
+                  <HomeWidgets
+                    machines={machines}
+                    data={data}
+                    now={now}
+                    greeting={greeting(now.getHours())}
+                    summary={`${onlineCount} de ${visibleApps.length} serviços no ar.`}
+                  />
+                </aside>
+                <main>{apps}</main>
+              </div>
+            )}
+            {route.view === "servidores" && <ServersPage machines={machines} data={data} onTerminal={setTerminal} />}
+            {route.view === "armazenamento" && (
+              <StoragePage machines={machines} data={data} selected={route.selected} onScan={data.startScan} />
+            )}
+          </Suspense>
+        </div>
+      ) : (
+        <div className={`rincon-shell ${loaded ? "in" : ""}`}>
+          <div className="topbar">
+            <span className="prompt">menuapp@rincon<span className="caret">:~$</span></span>
+            <div className="topbar-right">
+              <span className="clock">{timeStr}</span>
               <button className="theme-btn" onClick={() => setDialog({ type: "login" })} aria-label="Entrar" title="Entrar">
                 <LogIn size={15} />
               </button>
-            )}
-            <button
-              className="theme-btn"
-              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
-              aria-label={theme === "dark" ? "Ativar tema claro" : "Ativar tema escuro"}
-            >
-              {theme === "dark" ? <Sun size={15} /> : <Moon size={15} />}
-            </button>
+              {themeButton}
+            </div>
           </div>
-        </div>
 
-        <h1 className="greeting">{greeting(now.getHours())}</h1>
-        <p className="greeting-sub">
-          <span className="count">{onlineCount}</span>/{visibleApps.length} serviços no ar em {groups.length} grupos
-        </p>
-
-        <div className="search-wrap">
-          <input
-            ref={searchRef}
-            className="search-input"
-            type="text"
-            placeholder="buscar serviço..."
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            aria-label="Buscar aplicativo"
-          />
-          <Search size={15} className="search-icon" />
-          {!query && <span className="search-hint">/</span>}
-        </div>
-
-        {editing && (
-          <p className="edit-hint">
-            modo edição · arraste os cards pra mudar a ordem (ou de seção) · <Eye size={12} /> oculta pra quem não
-            está logado · <Pencil size={12} /> edita · <Plus size={12} /> adiciona — tudo salva na hora
+          <h1 className="greeting">{greeting(now.getHours())}</h1>
+          <p className="greeting-sub">
+            <span className="count">{onlineCount}</span>/{visibleApps.length} sites no ar
           </p>
-        )}
 
-        {totalVisible === 0 && !editing && (
-          <div className="empty-state">nenhum serviço encontrado para "{query}"</div>
-        )}
+          {apps}
 
-        {pinned.length > 0 && !editing && (
-          <div className="section">
-            <div className="section-head">
-              <Pin size={13} />
-              <span className="section-title">FIXADOS</span>
-              <span className="count-badge">{pinned.length}</span>
-              <div className="section-line" />
-            </div>
-            <div className="grid">
-              {pinned.map((app) => (
-                <AppCard key={app.id} app={app} isFav={favorites.has(app.id)} onToggleFav={toggleFavorite} status={statuses[app.id] || "checking"} />
-              ))}
-            </div>
+          <div className="footer">
+            <span>Rincon · Painel Pessoal</span>
+            <span>{now.getFullYear()}</span>
           </div>
-        )}
-
-        {filteredGroups.map((group) => {
-          const sys = systems[group.id];
-          const showContainers = openContainers.has(group.id) && sys?.containers;
-          const GroupIcon = ICONS[group.icon] ?? Globe;
-          return (
-            <div className="section" key={group.id}>
-              <div className="section-head">
-                <GroupIcon size={13} />
-                <span className="section-title">{group.label.toUpperCase()}</span>
-                <span className="count-badge">{group.apps.length}</span>
-                <div className="section-line" />
-                {me.terminals.includes(group.id) && (
-                  <button
-                    className="containers-btn"
-                    onClick={() => setTerminal(group.id)}
-                    title="Abrir terminal"
-                    aria-label={`Abrir terminal — ${group.label}`}
-                  >
-                    <SquareTerminal size={12} />
-                    terminal
-                  </button>
-                )}
-                {sys && (
-                  <MachineStats
-                    sys={sys}
-                    open={openContainers.has(group.id)}
-                    onToggle={() => toggleContainers(group.id)}
-                  />
-                )}
-              </div>
-              {showContainers && <ContainerList containers={sys.containers} />}
-              <div className="grid">
-                {group.apps.map((app) => (
-                  <AppCard
-                    key={app.id}
-                    app={app}
-                    isFav={favorites.has(app.id)}
-                    onToggleFav={toggleFavorite}
-                    status={statuses[app.id] || "checking"}
-                    edit={editing ? editProps(app, group.id) : null}
-                  />
-                ))}
-                {editing && (
-                  <button
-                    className="add-card"
-                    onClick={() => setDialog({ type: "app", groupId: group.id })}
-                    onDragEnter={() => dragTo(group.id, null)}
-                  >
-                    <Plus size={18} />
-                    adicionar link
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-
-        <div className="footer">
-          <span>Rincon · Painel Pessoal</span>
-          <span>{now.getFullYear()}</span>
         </div>
-      </div>
+      )}
 
       {dialog?.type === "login" && (
         <LoginDialog

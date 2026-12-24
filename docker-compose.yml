@@ -33,9 +33,10 @@ services:
     environment:
       # Só deixa checar hosts dentro desse sufixo (trava SSRF).
       - ALLOWED_HOST_SUFFIX=.rincon.dev.br
-      # Métricas (RAM / disco / containers): esta máquina é a seção "orangepi"
-      # do menu; as do Servidor vêm do agente dele (docker-compose.agent.yml)
-      # pelo Tailscale. SERVIDOR_AGENT_URL e AGENT_TOKEN ficam no arquivo .env.
+      # Métricas (temperatura, CPU, RAM, discos, containers): esta máquina é a
+      # seção "orangepi" do menu; as do Servidor vêm do agente dele
+      # (docker-compose.agent.yml) pelo Tailscale. SERVIDOR_AGENT_URL e
+      # AGENT_TOKEN ficam no arquivo .env.
       - MACHINE_ID=orangepi
       - REMOTE_AGENTS=servidor=${SERVIDOR_AGENT_URL:-}
       - AGENT_TOKEN=${AGENT_TOKEN:-}
@@ -47,12 +48,19 @@ services:
       - ADMIN_TOTP_SECRET=${ADMIN_TOTP_SECRET:-}
       # Usuário do terminal no host (vazio = root).
       - TERMINAL_USER=${TERMINAL_USER:-}
+      # De quantas em quantas horas analisar o que ocupa os discos (0 = só
+      # pelo botão da página Armazenamento).
+      - STORAGE_SCAN_HOURS=${STORAGE_SCAN_HOURS:-24}
       - DATA_DIR=/data
     volumes:
       # Estatísticas dos containers (RAM e disco) e o terminal, que cria um
       # container descartável com acesso ao host. É acesso total ao Docker.
       - /var/run/docker.sock:/var/run/docker.sock
-      # Ordem / links ocultos / links adicionados no modo edição.
+      # A máquina inteira, só leitura: temperatura, rede, todos os discos e o
+      # tamanho dos arquivos (página Armazenamento). rslave = discos montados
+      # ou desmontados depois também aparecem.
+      - /:/host:ro,rslave
+      # Links do modo edição, chave das sessões e a última análise dos discos.
       - rincon-menu-data:/data
     # networks:
     #   - default
