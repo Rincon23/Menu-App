@@ -26,7 +26,8 @@ rincon-menu-app/
 └── src/
     ├── main.jsx         # entry point
     ├── RinconMenu.jsx   # a página: pública sem login, painel com login
-    ├── casa.css         # visual do painel (estilo CasaOS)
+    ├── casa.css         # visual do site (estilo CasaOS), com e sem login
+    ├── Clock.jsx        # hora e data
     ├── admin/           # widgets, Servidores e Armazenamento (só carregam logado)
     └── TerminalPanel.jsx  # terminal no navegador (xterm.js, só carrega logado)
 ```

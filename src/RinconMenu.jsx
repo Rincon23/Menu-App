@@ -8,6 +8,7 @@ import {
   Plus, X, Trash2, SquareTerminal, LayoutGrid,
 } from "lucide-react";
 import { api } from "./api.js";
+import Clock from "./Clock.jsx";
 import { useMachines } from "./admin/useMachines.js";
 import "./casa.css";
 
@@ -118,11 +119,11 @@ function greeting(hour) {
   return "Boa noite.";
 }
 
-function AppIcon({ app }) {
+function AppIcon({ app, size }) {
   const Icon = ICONS[app.icon] ?? Globe;
   return (
-    <span className="app-icon-fallback" style={{ background: app.accent + "22", color: app.accent }}>
-      <Icon size={20} strokeWidth={1.75} />
+    <span className="app-icon" style={{ "--accent": app.accent }}>
+      <Icon size={size} strokeWidth={1.75} />
     </span>
   );
 }
@@ -155,7 +156,7 @@ function FavButton({ app, isFav, onToggleFav }) {
   );
 }
 
-// Card da página pública.
+// Card da página pública: o mesmo ícone do painel, com descrição e endereço.
 function AppCard({ app, isFav, onToggleFav, status = "checking" }) {
   return (
     <a
@@ -163,11 +164,10 @@ function AppCard({ app, isFav, onToggleFav, status = "checking" }) {
       target="_blank"
       rel="noopener noreferrer"
       className="app-card"
-      style={{ "--accent": app.accent, "--accent-glow": app.accent + "33" }}
     >
       <div className="app-card-top">
-        <AppIcon app={app} />
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <AppIcon app={app} size={22} />
+        <div>
           <span className={`status-dot ${status}`} title={STATUS_LABEL[status]} />
           <FavButton app={app} isFav={isFav} onToggleFav={onToggleFav} />
         </div>
@@ -178,7 +178,7 @@ function AppCard({ app, isFav, onToggleFav, status = "checking" }) {
       </div>
       <span className="app-domain">
         <ExternalLink size={11} />
-        {app.domain}
+        <span className="ellipsis">{app.domain}</span>
       </span>
     </a>
   );
@@ -188,14 +188,12 @@ function AppCard({ app, isFav, onToggleFav, status = "checking" }) {
 // edição (edit != null) dá pra arrastar e mostra os botões de ocultar e editar
 // no lugar da estrela.
 function AppTile({ app, isFav, onToggleFav, status = "checking", edit }) {
-  const Icon = ICONS[app.icon] ?? Globe;
   return (
     <a
       href={app.url}
       target="_blank"
       rel="noopener noreferrer"
       className={`app-tile ${edit ? "editable" : ""} ${app.hidden ? "is-hidden" : ""} ${edit?.dragging ? "dragging" : ""}`}
-      style={{ "--accent": app.accent }}
       title={[app.desc, app.domain].filter(Boolean).join("\n")}
       draggable={edit ? true : undefined}
       onDragStart={edit?.onDragStart}
@@ -221,7 +219,7 @@ function AppTile({ app, isFav, onToggleFav, status = "checking", edit }) {
           <FavButton app={app} isFav={isFav} onToggleFav={onToggleFav} />
         )}
       </span>
-      <span className="app-tile-icon"><Icon size={30} strokeWidth={1.75} /></span>
+      <AppIcon app={app} size={30} />
       <span className="app-tile-name ellipsis">{app.name}</span>
     </a>
   );
@@ -236,7 +234,7 @@ function Dialog({ title, onClose, children }) {
     >
       <div className="dialog" role="dialog" aria-modal="true" aria-label={title}>
         <div className="dialog-head">
-          <span className="section-title">{title.toUpperCase()}</span>
+          <span className="section-title">{title}</span>
           <button className="theme-btn" onClick={onClose} aria-label="Fechar">
             <X size={15} />
           </button>
@@ -409,7 +407,6 @@ export default function RinconMenu() {
   const [now, setNow] = useState(new Date());
   const [query, setQuery] = useState("");
   const [favorites, setFavorites] = useState(() => new Set());
-  const [loaded, setLoaded] = useState(false);
   const [statuses, setStatuses] = useState({});
   const [groups, setGroups] = useState(cachedLayout);
   const [me, setMe] = useState(() => ({ admin: wasAdmin(), loginEnabled: false, totp: false, terminals: [] }));
@@ -482,11 +479,6 @@ export default function RinconMenu() {
   useEffect(() => {
     const t = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(t);
-  }, []);
-
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => setLoaded(true));
-    return () => cancelAnimationFrame(raf);
   }, []);
 
   useEffect(() => {
@@ -636,10 +628,8 @@ export default function RinconMenu() {
   const visibleApps = allApps.filter((a) => !a.hidden);
   const totalVisible = filteredGroups.reduce((n, g) => n + g.apps.length, 0);
   const onlineCount = visibleApps.filter((a) => statuses[a.id] === "online").length;
-  const timeStr = now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
   const Card = me.admin ? AppTile : AppCard;
   const gridClass = me.admin ? "tiles" : "grid";
-  const sectionTitle = (label) => (me.admin ? label : label.toUpperCase());
   // As máquinas são as seções com métricas; nome e ícone vêm da seção.
   const machines = me.terminals.map((id) => {
     const group = groups.find((g) => g.id === id);
@@ -688,9 +678,8 @@ export default function RinconMenu() {
         <div className="section">
           <div className="section-head">
             <Pin size={13} />
-            <span className="section-title">{sectionTitle("Fixados")}</span>
+            <span className="section-title">Fixados</span>
             <span className="count-badge">{pinned.length}</span>
-            <div className="section-line" />
           </div>
           <div className={gridClass}>
             {pinned.map((app) => (
@@ -706,9 +695,8 @@ export default function RinconMenu() {
           <div className="section" key={group.id}>
             <div className="section-head">
               <GroupIcon size={13} />
-              <span className="section-title">{sectionTitle(group.label)}</span>
+              <span className="section-title">{group.label}</span>
               <span className="count-badge">{group.apps.length}</span>
-              <div className="section-line" />
               {me.terminals.includes(group.id) && (
                 <button
                   className="containers-btn"
@@ -751,7 +739,7 @@ export default function RinconMenu() {
 
   return (
     <div
-      className={`rincon-root ${theme} ${me.admin ? "casa" : ""} ${reduceMotion ? "reduce-motion" : ""}`}
+      className={`rincon-root casa ${theme} ${reduceMotion ? "reduce-motion" : ""}`}
       data-theme={theme}
       // Durante o arraste a página toda aceita o "soltar" (senão o Firefox
       // tenta abrir o link arrastado).
@@ -762,63 +750,22 @@ export default function RinconMenu() {
         @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap');
 
         .rincon-root {
-          --bg: #090c10;
-          --bg-2: #0d1218;
-          --panel: rgba(255,255,255,0.035);
-          --panel-border: rgba(255,255,255,0.08);
-          --panel-hover-border: rgba(255,255,255,0.16);
-          --text: #edeff4;
-          --text-muted: #838ca0;
-          --text-faint: #545c6e;
           --online: #34d399;
           --shadow: 0 20px 50px -20px rgba(0,0,0,0.6);
           font-family: 'IBM Plex Sans', -apple-system, sans-serif;
-          background: radial-gradient(120% 140% at 15% -10%, #131a24 0%, var(--bg) 45%), var(--bg);
           color: var(--text);
           min-height: 100vh;
           width: 100%;
           box-sizing: border-box;
-          padding: 56px 28px 40px;
           position: relative;
           overflow-x: hidden;
         }
         .rincon-root.light {
-          --bg: #ffffff;
-          --bg-2: #a3a3a3;
-          --panel: rgba(20,20,20,0.03);
-          --panel-border: rgba(20,20,20,0.09);
-          --panel-hover-border: rgba(20,20,20,0.2);
-          --text: #16181d;
-          --text-muted: #6b7284;
-          --text-faint: #9aa0ae;
           --shadow: 0 20px 40px -24px rgba(20,20,30,0.25);
-          background: radial-gradient(120% 140% at 15% -10%, #c4c4c4 0%, var(--bg) 55%), var(--bg);
         }
         .rincon-root * { box-sizing: border-box; }
-        .rincon-shell {
-          max-width: 1080px;
-          margin: 0 auto;
-          opacity: 0;
-          transform: translateY(14px);
-          transition: opacity 0.7s ease, transform 0.7s ease;
-        }
-        .rincon-shell.in { opacity: 1; transform: translateY(0); }
-        .rincon-root.reduce-motion .rincon-shell { transition: none; }
-
-        .topbar {
-          display: flex;
-          align-items: center;
-          justify-content: space-between;
-          font-family: 'IBM Plex Mono', monospace;
-          font-size: 13px;
-          color: var(--text-muted);
-          margin-bottom: 46px;
-          letter-spacing: 0.01em;
-        }
         .prompt { color: var(--text); }
         .prompt .caret { color: var(--online); }
-        .topbar-right { display: flex; align-items: center; gap: 18px; }
-        .clock { color: var(--text-muted); }
         .theme-btn {
           display: inline-flex;
           align-items: center;
@@ -832,23 +779,10 @@ export default function RinconMenu() {
           transition: border-color 0.2s ease, color 0.2s ease;
         }
         .theme-btn:hover { color: var(--text); border-color: var(--panel-hover-border); }
-        .theme-btn:focus-visible, .search-input:focus-visible, .app-card:focus-visible, .fav-btn:focus-visible {
+        .theme-btn:focus-visible, .search-input:focus-visible, .fav-btn:focus-visible {
           outline: 2px solid var(--online);
           outline-offset: 2px;
         }
-
-        .greeting {
-          font-size: 30px;
-          font-weight: 600;
-          letter-spacing: -0.01em;
-          margin: 0 0 6px;
-        }
-        .greeting-sub {
-          font-size: 14.5px;
-          color: var(--text-muted);
-          margin: 0 0 34px;
-        }
-        .greeting-sub .count { color: var(--online); font-family: 'IBM Plex Mono', monospace; }
 
         .search-wrap {
           position: relative;
@@ -894,13 +828,6 @@ export default function RinconMenu() {
           letter-spacing: 0.02em;
           color: var(--text-muted);
         }
-        .section-line {
-          flex: 1;
-          min-width: 24px;
-          height: 1px;
-          background: var(--panel-border);
-        }
-
         .containers-btn {
           display: inline-flex;
           align-items: center;
@@ -918,53 +845,6 @@ export default function RinconMenu() {
         .containers-btn:hover { color: var(--text); border-color: var(--panel-hover-border); }
         .containers-btn:focus-visible { outline: 2px solid var(--online); outline-offset: 2px; }
 
-        .grid {
-          display: grid;
-          grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-          gap: 14px;
-        }
-
-        .app-card {
-          position: relative;
-          display: flex;
-          flex-direction: column;
-          gap: 14px;
-          background: var(--panel);
-          border: 1px solid var(--panel-border);
-          border-radius: 12px;
-          padding: 18px 18px 16px;
-          text-decoration: none;
-          color: var(--text);
-          backdrop-filter: blur(14px);
-          overflow: hidden;
-          transition: transform 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
-        }
-        .app-card::before {
-          content: "";
-          position: absolute;
-          left: 0; top: 0; bottom: 0;
-          width: 3px;
-          background: var(--accent);
-          opacity: 0.7;
-        }
-        .app-card:hover, .app-card:focus-visible {
-          transform: translateY(-3px);
-          border-color: var(--panel-hover-border);
-          box-shadow: var(--shadow), 0 0 0 1px var(--accent-glow) inset;
-        }
-        .rincon-root.reduce-motion .app-card { transition: none; }
-        .rincon-root.reduce-motion .app-card:hover { transform: none; }
-
-        .app-card-top {
-          display: flex;
-          align-items: flex-start;
-          justify-content: space-between;
-        }
-        .app-icon-fallback {
-          width: 30px; height: 30px;
-          border-radius: 7px;
-          display: flex; align-items: center; justify-content: center;
-        }
         .status-dot {
           width: 7px; height: 7px;
           border-radius: 50%;
@@ -991,18 +871,6 @@ export default function RinconMenu() {
           50% { opacity: 0.45; }
         }
 
-        .app-name { font-size: 15px; font-weight: 600; margin: 0; }
-        .app-desc { font-size: 12.5px; color: var(--text-muted); margin: 0; line-height: 1.4; }
-        .app-domain {
-          font-family: 'IBM Plex Mono', monospace;
-          font-size: 11px;
-          color: var(--text-faint);
-          display: flex;
-          align-items: center;
-          gap: 5px;
-          margin-top: auto;
-        }
-
         .fav-btn {
           background: none; border: none; cursor: pointer;
           color: var(--text-faint);
@@ -1010,23 +878,13 @@ export default function RinconMenu() {
           padding: 2px;
           transition: color 0.2s ease, transform 0.15s ease;
         }
-        .fav-btn:hover { color: #fbbf24; transform: scale(1.12); }
-        .fav-btn.active { color: #fbbf24; }
+        .fav-btn:hover { transform: scale(1.12); }
 
         .empty-state {
           padding: 30px 4px;
           color: var(--text-muted);
           font-size: 13.5px;
           font-family: 'IBM Plex Mono', monospace;
-        }
-
-        .footer {
-          margin-top: 20px;
-          font-family: 'IBM Plex Mono', monospace;
-          font-size: 11.5px;
-          color: var(--text-faint);
-          display: flex;
-          justify-content: space-between;
         }
 
         /* --- logado: modo edição, diálogos e terminal --- */
@@ -1165,11 +1023,6 @@ export default function RinconMenu() {
           box-shadow: var(--shadow);
         }
 
-        @media (max-width: 640px) {
-          .rincon-root { padding: 36px 18px 30px; }
-          .greeting { font-size: 25px; }
-          .grid { grid-template-columns: 1fr; }
-        }
       `}</style>
 
       {me.admin ? (
@@ -1230,22 +1083,26 @@ export default function RinconMenu() {
           </Suspense>
         </div>
       ) : (
-        <div className={`rincon-shell ${loaded ? "in" : ""}`}>
-          <div className="topbar">
+        <div className="casa-shell">
+          <header className="casa-top">
             <span className="prompt">menuapp@rincon<span className="caret">:~$</span></span>
-            <div className="topbar-right">
-              <span className="clock">{timeStr}</span>
+            <div className="casa-actions">
+              {themeButton}
               <button className="theme-btn" onClick={() => setDialog({ type: "login" })} aria-label="Entrar" title="Entrar">
                 <LogIn size={15} />
               </button>
-              {themeButton}
             </div>
-          </div>
+          </header>
 
-          <h1 className="greeting">{greeting(now.getHours())}</h1>
-          <p className="greeting-sub">
-            <span className="count">{onlineCount}</span>/{visibleApps.length} sites no ar
-          </p>
+          <section className="card welcome">
+            <div>
+              <h1 className="greeting">{greeting(now.getHours())}</h1>
+              <p className="greeting-sub">
+                <span className="count">{onlineCount}</span>/{visibleApps.length} sites no ar
+              </p>
+            </div>
+            <Clock now={now} />
+          </section>
 
           {apps}
 

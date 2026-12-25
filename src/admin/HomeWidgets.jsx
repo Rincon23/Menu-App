@@ -1,5 +1,6 @@
 import React from "react";
 import { ArrowDown, ArrowUp, ChevronRight, HardDrive } from "lucide-react";
+import Clock from "../Clock.jsx";
 import { formatBytes, formatRate, formatTemp, formatUptime } from "./format.js";
 import { disksOf } from "./useMachines.js";
 import { DiskBar, MachineError, Ring, TEMP_WORD, TempBadge, hottestCpu, tempLevel, usageLevel } from "./ui.jsx";
@@ -10,8 +11,7 @@ export default function HomeWidgets({ machines, data, now, greeting, summary }) 
   return (
     <>
       <section className="card widget clock-widget">
-        <p className="clock-time">{now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</p>
-        <p className="clock-date">{now.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}</p>
+        <Clock now={now} />
         <p className="muted">{greeting} {summary}</p>
       </section>
 
